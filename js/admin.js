@@ -2521,7 +2521,7 @@ class AdminController {
                             </span>
                           </div>
                         ` : `
-                          <span class="text-[10px] text-slate-400">${u.kelas || u.mapel || '-'}</span>
+                          <span class="text-[10px] text-slate-400">${(u.kelas && !String(u.kelas).includes('[object')) ? u.kelas : (u.role === 'admin' ? 'Administrator Sistem' : (u.mapel || '-'))}</span>
                         `}
                       </div>
                     </td>
@@ -2675,7 +2675,7 @@ class AdminController {
       });
 
       this.closeAddUserModal();
-      if (window.App) window.App.showToast(`Pengguna "${nama_lengkap}" (${role}) berhasil ditambahkan!`, 'success');
+      if (window.App) window.App.showToast(`Pengguna "${nama_lengkap}" (${role}) berhasil disimpan!`, 'success');
       this.switchTab(this.currentTab || 'users');
     } catch (err) {
       console.error('Error saving user:', err);

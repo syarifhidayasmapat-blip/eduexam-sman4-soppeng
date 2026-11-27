@@ -127,10 +127,24 @@ class EduExamDB {
         if (!this.data.kelas_mapil || !Array.isArray(this.data.kelas_mapil)) this.data.kelas_mapil = [];
 
         // HAPUS SEPENUHNYA role super_admin (Blueprint v17.0 - Simplifikasi 4 Peran)
-        this.data.users = this.data.users.filter(u => u.role !== 'super_admin');
+        this.data.users = this.data.users.filter(u => u && u.role !== 'super_admin');
+
+        // Deduplikasi akun Admin (hanya simpan 1 akun Admin utama yang valid)
+        const adminUsers = this.data.users.filter(u => u && (u.role === 'admin' || (u.email && u.email.toLowerCase() === 'sman4soppeng@gmail.com') || (u.username && u.username.toLowerCase() === 'admin')));
+        if (adminUsers.length > 1) {
+          const chosenAdmin = adminUsers.find(u => this.isUUID(u.user_id)) || adminUsers[0];
+          chosenAdmin.kelas = '-';
+          this.data.users = this.data.users.filter(u => {
+            if (!u) return false;
+            if (u.role === 'admin' || (u.email && u.email.toLowerCase() === 'sman4soppeng@gmail.com') || (u.username && u.username.toLowerCase() === 'admin')) {
+              return u === chosenAdmin;
+            }
+            return true;
+          });
+        }
 
         // Pastikan akun default Admin Utama (sman4soppeng@gmail.com / 21405) selalu ada
-        let adminUser = this.data.users.find(u => u.role === 'admin' && (u.email === 'sman4soppeng@gmail.com' || u.username === 'admin'));
+        let adminUser = this.data.users.find(u => u && u.role === 'admin' && (u.email === 'sman4soppeng@gmail.com' || u.username === 'admin'));
         if (!adminUser) {
           adminUser = {
             user_id: 'usr-admin-1',
@@ -150,6 +164,7 @@ class EduExamDB {
           adminUser.role = 'admin';
           adminUser.nama_lengkap = adminUser.nama_lengkap || 'Administrator SMAN 4 Soppeng';
           adminUser.status_aktif = true;
+          adminUser.kelas = '-';
         }
 
         // Format pemetaan multi-mapel & multi-kelas jika ada akun guru
@@ -490,9 +505,24 @@ class EduExamDB {
               return;
             }
 
+            // Format kelas teks agar bersih dan tidak menghasilkan [object Object]
+            let kelasFormatted = '-';
+            if (Array.isArray(ru.assigned_kelas_json) && ru.assigned_kelas_json.length > 0) {
+              if (ru.role === 'admin') {
+                kelasFormatted = '-';
+              } else {
+                kelasFormatted = ru.assigned_kelas_json
+                  .map(c => typeof c === 'object' ? (c.nama_kelas || c.name || '') : String(c))
+                  .filter(Boolean)
+                  .join(', ') || '-';
+              }
+            } else if (typeof ru.assigned_kelas_json === 'string') {
+              kelasFormatted = ru.assigned_kelas_json.includes('[object') ? '-' : ru.assigned_kelas_json;
+            }
+
             const mappedUser = {
               user_id: ru.user_id,
-              username: ru.username,
+              username: ru.username || (ru.role === 'admin' ? 'admin' : ''),
               email: ru.email,
               password_hash: ru.password_hash,
               nama_lengkap: ru.nama_lengkap,
@@ -500,13 +530,23 @@ class EduExamDB {
               mata_pelajaran_list: Array.isArray(ru.assigned_mapel_json) ? ru.assigned_mapel_json : [],
               kelas_diampu_list: Array.isArray(ru.assigned_kelas_json) ? ru.assigned_kelas_json : [],
               mapel: Array.isArray(ru.assigned_mapel_json) && ru.assigned_mapel_json.length > 0 ? ru.assigned_mapel_json[0] : '',
-              kelas: Array.isArray(ru.assigned_kelas_json) ? ru.assigned_kelas_json.join(', ') : '-',
+              kelas: kelasFormatted,
               status_aktif: true,
               created_at: ru.created_at
             };
-            const idx = this.data.users.findIndex(u => u.user_id === ru.user_id || u.username === ru.username);
+            const idx = this.data.users.findIndex(u => {
+              if (!u) return false;
+              if (u.user_id && ru.user_id && u.user_id === ru.user_id) return true;
+              if (ru.username && u.username && u.username.toLowerCase() === ru.username.toLowerCase()) return true;
+              if (ru.email && u.email && u.email.toLowerCase() === ru.email.toLowerCase()) return true;
+              if (ru.role === 'admin' && u.role === 'admin') return true;
+              return false;
+            });
             if (idx !== -1) {
               this.data.users[idx] = { ...this.data.users[idx], ...mappedUser };
+              if (this.isUUID(ru.user_id)) {
+                this.data.users[idx].user_id = ru.user_id;
+              }
             } else {
               this.data.users.push(mappedUser);
             }
@@ -754,12 +794,19 @@ class EduExamDB {
               mata_pelajaran_list: Array.isArray(u.assigned_mapel_json) ? u.assigned_mapel_json : [],
               kelas_diampu_list: Array.isArray(u.assigned_kelas_json) ? u.assigned_kelas_json : [],
               mapel: Array.isArray(u.assigned_mapel_json) && u.assigned_mapel_json.length > 0 ? u.assigned_mapel_json[0] : '',
-              kelas: Array.isArray(u.assigned_kelas_json) ? u.assigned_kelas_json.join(', ') : '-',
+              kelas: Array.isArray(u.assigned_kelas_json) ? (u.role === 'admin' ? '-' : u.assigned_kelas_json.map(c => typeof c === 'object' ? (c.nama_kelas || c.name || '') : String(c)).filter(Boolean).join(', ') || '-') : '-',
               status_aktif: true
             };
-            const exIdx = this.data.users.findIndex(item => item.user_id === u.user_id || item.username === u.username);
+            const exIdx = this.data.users.findIndex(item => {
+              if (!item) return false;
+              if (item.user_id === u.user_id) return true;
+              if (u.username && item.username && item.username.toLowerCase() === u.username.toLowerCase()) return true;
+              if (u.email && item.email && item.email.toLowerCase() === u.email.toLowerCase()) return true;
+              if (u.role === 'admin' && item.role === 'admin') return true;
+              return false;
+            });
             if (exIdx !== -1) {
-              this.data.users[exIdx] = mappedUser;
+              this.data.users[exIdx] = { ...this.data.users[exIdx], ...mappedUser };
             } else {
               this.data.users.push(mappedUser);
             }
@@ -1235,9 +1282,25 @@ class EduExamDB {
 
   // --- USERS & BARCODE AUTH TOKEN (BAB 4.2 BLUEPRINT) ---
   getUsers(role = null) {
-    if (!role) return this.data.users;
+    if (!this.data.users || !Array.isArray(this.data.users)) {
+      this.data.users = [];
+      return [];
+    }
+
+    // Deduplikasi otomatis: pastikan hanya 1 akun admin dan tidak ada akun ganda
+    const seen = new Set();
+    const deduped = [];
+    for (const u of this.data.users) {
+      if (!u) continue;
+      const key = (u.role === 'admin') ? 'role:admin' : (u.username || u.user_id || '').toLowerCase().trim();
+      if (key && seen.has(key)) continue;
+      if (key) seen.add(key);
+      deduped.push(u);
+    }
+
+    if (!role) return deduped;
     const cleanRole = String(role).trim().toLowerCase();
-    return this.data.users.filter(u => u && String(u.role).trim().toLowerCase() === cleanRole);
+    return deduped.filter(u => u && String(u.role).trim().toLowerCase() === cleanRole);
   }
 
   getUserById(userId) {
@@ -1421,15 +1484,66 @@ class EduExamDB {
     const cleanUsername = (userData.username || '').trim().toLowerCase();
     const cleanNis = (userData.nis || '').trim().toLowerCase();
 
-    // Pencegahan akun ganda (Duplicate Check)
+    // Pencegahan akun ganda & Smart Upsert
     if (cleanUsername) {
       const existing = (this.data.users || []).find(u => {
+        if (!u) return false;
         const uName = (u.username || '').trim().toLowerCase();
         const uNis = (u.nis || '').trim().toLowerCase();
         return (uName && uName === cleanUsername) || (cleanNis && (uNis === cleanNis || uName === cleanNis));
       });
+
       if (existing) {
-        throw new Error(`Username atau NIS "${userData.username || userData.nis}" sudah digunakan oleh "${existing.nama_lengkap}"!`);
+        // Cek apakah ini pengguna yang sama atau pembaruan akun guru/siswa (Smart Upsert)
+        const cleanNameCompare = (name) => (name || '')
+          .toLowerCase()
+          .replace(/\b(s\.pd|m\.pd|s\.kom|s\.si|s\.sos|s\.e|s\.h|dra|drs|gr|ph\.d|dr)\b/gi, '')
+          .replace(/[^a-z0-9]/g, '');
+
+        const isSameName = cleanNameCompare(existing.nama_lengkap) === cleanNameCompare(userData.nama_lengkap);
+        const isSameUserId = Boolean(userData.user_id && userData.user_id === existing.user_id);
+
+        if (isSameName || isSameUserId) {
+          // Lakukan SMART UPSERT (perbarui data pengguna tanpa melempar error)
+          if (userData.nama_lengkap) existing.nama_lengkap = userData.nama_lengkap;
+          if (userData.password_hash) existing.password_hash = userData.password_hash;
+          if (userData.password) existing.password_hash = userData.password;
+          if (userData.role) existing.role = userData.role;
+          if (userData.kelas) existing.kelas = userData.kelas;
+          if (userData.mapel) existing.mapel = userData.mapel;
+          if (userData.mata_pelajaran_list) existing.mata_pelajaran_list = userData.mata_pelajaran_list;
+          if (userData.kelas_diampu_list) existing.kelas_diampu_list = userData.kelas_diampu_list;
+          if (userData.nis) existing.nis = userData.nis;
+          existing.status_aktif = true;
+          this.save();
+
+          // Jika sebelumnya pernah dihapus, buka blokirnya
+          if (this._deletedUserIds) {
+            this._deletedUserIds.delete(String(existing.user_id).toLowerCase());
+            if (existing.username) this._deletedUserIds.delete(String(existing.username).toLowerCase());
+            this._saveTombstones();
+          }
+
+          // Supabase Cloud sync tb_users
+          if (this.supabase) {
+            const emailValue = existing.email || `${(existing.username || existing.nis || 'user').toLowerCase()}@sman4soppeng.sch.id`;
+            this.supabase.from('tb_users').upsert({
+              user_id: this.ensureUUID(existing.user_id),
+              username: existing.username || existing.nis,
+              email: emailValue,
+              password_hash: existing.password_hash || existing.nis || '123456',
+              nama_lengkap: existing.nama_lengkap,
+              role: existing.role,
+              assigned_mapel_json: Array.isArray(existing.mata_pelajaran_list) ? existing.mata_pelajaran_list : (existing.mapel ? [existing.mapel] : []),
+              assigned_kelas_json: Array.isArray(existing.kelas_diampu_list) ? existing.kelas_diampu_list : (existing.kelas && existing.kelas !== '-' ? [existing.kelas] : []),
+              created_at: existing.created_at || new Date().toISOString()
+            }, { onConflict: 'user_id' }).catch(err => this.handleSupabaseError('tb_users upsert catch', err));
+          }
+
+          return existing;
+        } else {
+          throw new Error(`Username atau NIS "${userData.username || userData.nis}" sudah digunakan oleh "${existing.nama_lengkap}" (${existing.role})!`);
+        }
       }
     }
 

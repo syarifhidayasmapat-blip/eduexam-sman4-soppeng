@@ -562,7 +562,7 @@ class EduExamApp {
               mata_pelajaran_list: Array.isArray(u.assigned_mapel_json) ? u.assigned_mapel_json : [],
               kelas_diampu_list: Array.isArray(u.assigned_kelas_json) ? u.assigned_kelas_json : [],
               mapel: Array.isArray(u.assigned_mapel_json) && u.assigned_mapel_json.length > 0 ? u.assigned_mapel_json[0] : '',
-              kelas: Array.isArray(u.assigned_kelas_json) ? u.assigned_kelas_json.join(', ') : '-'
+              kelas: Array.isArray(u.assigned_kelas_json) ? (u.role === 'admin' ? '-' : u.assigned_kelas_json.map(c => typeof c === 'object' ? (c.nama_kelas || c.name || '') : String(c)).filter(Boolean).join(', ') || '-') : '-'
             };
           }
         } catch (err) {
