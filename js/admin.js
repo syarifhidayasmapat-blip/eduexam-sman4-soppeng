@@ -20,6 +20,12 @@ class AdminController {
     this.selectedStudentIds = new Set();
     this.editingClassId = null;
     this.tempParsedExcelStudents = [];
+    this.mapilTingkatFilter = 'ALL';
+    this.mapilGuruFilter = 'ALL';
+    this.mapilSearchQuery = '';
+    this.editingMapilId = null;
+    this.activeManageMapilId = null;
+    this.selectedMapilStudentAddIds = new Set();
   }
 
   isSuperAdmin() {
@@ -49,6 +55,9 @@ class AdminController {
             <button onclick="window.AdminModule.switchTab('subjects')" class="flex items-center gap-2 bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-bold px-4 py-2.5 rounded-xl shadow transition">
               <i class="fa-solid fa-book-open"></i> Kelola Mapel
             </button>
+            <button onclick="window.AdminModule.switchTab('kelas-mapil')" class="flex items-center gap-2 bg-gradient-to-r from-teal-700 to-indigo-800 hover:from-teal-800 hover:to-indigo-900 text-white text-xs sm:text-sm font-bold px-4 py-2.5 rounded-xl shadow transition">
+              <i class="fa-solid fa-layer-group"></i> Kelas Mapil (XI &amp; XII)
+            </button>
             <button onclick="window.AdminModule.switchTab('users')" class="flex items-center gap-2 bg-gradient-to-r from-purple-700 to-indigo-800 hover:from-purple-800 hover:to-indigo-900 text-white text-xs sm:text-sm font-bold px-4 py-2.5 rounded-xl shadow transition">
               <i class="fa-solid fa-chalkboard-user"></i> Penugasan Guru
             </button>
@@ -74,6 +83,9 @@ class AdminController {
           </button>
           <button onclick="window.AdminModule.switchTab('subjects')" id="adm-tab-subjects" class="px-4 py-2.5 text-xs sm:text-sm font-bold rounded-xl transition flex items-center gap-2 shrink-0 ${this.currentTab === 'subjects' ? 'bg-blue-900 text-white shadow' : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'}">
             <i class="fa-solid fa-book-open text-teal-400"></i> Kelola Mata Pelajaran
+          </button>
+          <button onclick="window.AdminModule.switchTab('kelas-mapil')" id="adm-tab-kelas-mapil" class="px-4 py-2.5 text-xs sm:text-sm font-bold rounded-xl transition flex items-center gap-2 shrink-0 ${this.currentTab === 'kelas-mapil' ? 'bg-blue-900 text-white shadow' : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'}">
+            <i class="fa-solid fa-layer-group text-teal-400"></i> Kelas Mapil (XI &amp; XII)
           </button>
           <button onclick="window.AdminModule.switchTab('classes-students')" id="adm-tab-classes-students" class="px-4 py-2.5 text-xs sm:text-sm font-bold rounded-xl transition flex items-center gap-2 shrink-0 ${this.currentTab === 'classes-students' ? 'bg-blue-900 text-white shadow' : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'}">
             <i class="fa-solid fa-users-rectangle text-teal-400"></i> Manajemen Kelas & Siswa
@@ -116,7 +128,7 @@ class AdminController {
     if (content) {
       content.innerHTML = this._renderCurrentTabContent();
     }
-    const allTabs = ['schedules', 'subjects', 'admin-management', 'audit-logs', 'classes-students', 'exam-cards', 'scoring', 'users', 'logs', 'database'];
+    const allTabs = ['schedules', 'subjects', 'kelas-mapil', 'admin-management', 'audit-logs', 'classes-students', 'exam-cards', 'scoring', 'users', 'logs', 'database'];
     allTabs.forEach(t => {
       const btn = document.getElementById(`adm-tab-${t}`);
       if (btn) {
@@ -133,6 +145,7 @@ class AdminController {
     switch (this.currentTab) {
       case 'schedules': return this._renderSchedulesTab();
       case 'subjects': return this._renderSubjectsTab();
+      case 'kelas-mapil': return this._renderKelasMapilTab();
       case 'admin-management': return this._renderAdminManagementTab();
       case 'audit-logs': return this._renderAuditLogsTab();
       case 'classes-students': return this._renderClassesAndStudentsTab();
@@ -474,6 +487,572 @@ class AdminController {
       } catch (err) {
         if (window.App) window.App.showToast(err.message || 'Gagal menghapus mata pelajaran', 'error');
       }
+    }
+  }
+
+  // ==================== 1B. MODUL KELAS MAPEL PILIHAN (MAPIL XI & XII) ====================
+  _renderKelasMapilTab() {
+    const allMapil = (window.EduDB && window.EduDB.getKelasMapil) ? window.EduDB.getKelasMapil() : [];
+    const teachers = (window.EduDB && window.EduDB.getTeachers) ? window.EduDB.getTeachers() : [];
+    const allStudents = (window.EduDB && window.EduDB.getStudents) ? window.EduDB.getStudents('ALL') : [];
+
+    // Filter mapil
+    let filteredMapil = allMapil;
+    if (this.mapilTingkatFilter && this.mapilTingkatFilter !== 'ALL') {
+      filteredMapil = filteredMapil.filter(m => (m.tingkat || '').toUpperCase().trim() === this.mapilTingkatFilter);
+    }
+    if (this.mapilGuruFilter && this.mapilGuruFilter !== 'ALL') {
+      filteredMapil = filteredMapil.filter(m => m.guru_id === this.mapilGuruFilter || m.guru_nama === this.mapilGuruFilter);
+    }
+    if (this.mapilSearchQuery && this.mapilSearchQuery.trim()) {
+      const q = this.mapilSearchQuery.toLowerCase().trim();
+      filteredMapil = filteredMapil.filter(m =>
+        (m.nama_kelas_mapil || '').toLowerCase().includes(q) ||
+        (m.mata_pelajaran || '').toLowerCase().includes(q) ||
+        (m.guru_nama || '').toLowerCase().includes(q)
+      );
+    }
+
+    // Stats
+    const totalMapil = allMapil.length;
+    const totalSiswaTerpetakan = allMapil.reduce((acc, m) => acc + (Array.isArray(m.student_ids) ? m.student_ids.length : 0), 0);
+    const uniqueGuruCount = new Set(allMapil.map(m => m.guru_id || m.guru_nama).filter(Boolean)).size;
+
+    return `
+      <div class="space-y-6">
+        <!-- Banner Info Mapil Kurikulum Merdeka -->
+        <div class="bg-gradient-to-r from-teal-900 via-indigo-900 to-slate-900 text-white p-6 rounded-2xl shadow-sm border border-teal-800 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div>
+            <div class="inline-flex items-center gap-2 bg-teal-800/80 border border-teal-600 text-teal-200 text-xs px-3 py-1 rounded-full font-semibold uppercase tracking-wider mb-2">
+              <i class="fa-solid fa-graduation-cap"></i> Kurikulum Merdeka &bull; Fase F (Kelas XI &amp; XII)
+            </div>
+            <h2 class="text-xl sm:text-2xl font-black">Tata Kelola Kelas Mata Pelajaran Pilihan (Mapil)</h2>
+            <p class="text-teal-200 text-xs sm:text-sm mt-1 max-w-2xl">
+              Admin membuat Rombel Kelas Mapil dan menugaskan Guru Pengampu. Guru Pengampu kemudian dapat memasukkan siswa peminatan ke kelas mapilnya masing-masing.
+            </p>
+          </div>
+          <button onclick="window.AdminModule.openAddMapilModal()" class="px-5 py-3 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-black text-xs sm:text-sm shadow-md transition flex items-center gap-2 shrink-0">
+            <i class="fa-solid fa-plus-circle text-base"></i> Tambah Kelas Mapil Baru
+          </button>
+        </div>
+
+        <!-- Metrics Cards -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
+            <div>
+              <span class="text-xs text-slate-500 font-semibold block">Total Rombel Mapil</span>
+              <span class="text-2xl font-black text-slate-800 mt-1 block">${totalMapil}</span>
+              <span class="text-[11px] text-teal-600 font-semibold">Kelas XI &amp; XII Fase F</span>
+            </div>
+            <div class="w-12 h-12 rounded-2xl bg-teal-50 text-teal-700 flex items-center justify-center text-xl">
+              <i class="fa-solid fa-layer-group"></i>
+            </div>
+          </div>
+
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
+            <div>
+              <span class="text-xs text-slate-500 font-semibold block">Guru Pengampu Mapil</span>
+              <span class="text-2xl font-black text-indigo-700 mt-1 block">${uniqueGuruCount}</span>
+              <span class="text-[11px] text-slate-400 font-medium">Dari ${teachers.length} guru terdaftar</span>
+            </div>
+            <div class="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-700 flex items-center justify-center text-xl">
+              <i class="fa-solid fa-chalkboard-user"></i>
+            </div>
+          </div>
+
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
+            <div>
+              <span class="text-xs text-slate-500 font-semibold block">Siswa Terpetakan di Mapil</span>
+              <span class="text-2xl font-black text-emerald-700 mt-1 block">${totalSiswaTerpetakan}</span>
+              <span class="text-[11px] text-emerald-600 font-semibold">Keanggotaan aktif</span>
+            </div>
+            <div class="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center text-xl">
+              <i class="fa-solid fa-users"></i>
+            </div>
+          </div>
+        </div>
+
+        <!-- Table Card with Filters -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+          <div class="p-4 sm:p-5 bg-slate-50 border-b border-slate-200 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-2">
+              <select onchange="window.AdminModule.setMapilFilter('tingkat', this.value)" class="text-xs py-2 px-3 border border-slate-300 rounded-xl font-bold bg-white focus:ring-2 focus:ring-teal-500">
+                <option value="ALL" ${this.mapilTingkatFilter === 'ALL' ? 'selected' : ''}>Semua Tingkat</option>
+                <option value="XI" ${this.mapilTingkatFilter === 'XI' ? 'selected' : ''}>Kelas XI (Fase F)</option>
+                <option value="XII" ${this.mapilTingkatFilter === 'XII' ? 'selected' : ''}>Kelas XII (Fase F)</option>
+              </select>
+
+              <select onchange="window.AdminModule.setMapilFilter('guru', this.value)" class="text-xs py-2 px-3 border border-slate-300 rounded-xl font-bold bg-white focus:ring-2 focus:ring-teal-500 max-w-xs truncate">
+                <option value="ALL" ${this.mapilGuruFilter === 'ALL' ? 'selected' : ''}>Semua Guru Pengampu</option>
+                ${teachers.map(t => `<option value="${t.user_id}" ${this.mapilGuruFilter === t.user_id ? 'selected' : ''}>${t.nama_lengkap}</option>`).join('')}
+              </select>
+            </div>
+
+            <div class="relative w-full md:w-72">
+              <input type="text" value="${this.mapilSearchQuery}" oninput="window.AdminModule.setMapilFilter('search', this.value)" placeholder="Cari nama mapil, mapel, guru..." class="w-full text-xs py-2 pl-9 pr-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-teal-500">
+              <i class="fa-solid fa-magnifying-glass absolute left-3 top-2.5 text-slate-400 text-xs"></i>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr class="bg-slate-100/80 text-slate-600 uppercase font-bold text-[11px] border-b border-slate-200">
+                  <th class="py-3 px-4 w-12 text-center">No</th>
+                  <th class="py-3 px-4">Nama Rombel Mapil</th>
+                  <th class="py-3 px-4 w-28 text-center">Tingkat</th>
+                  <th class="py-3 px-4">Mata Pelajaran Pilihan</th>
+                  <th class="py-3 px-4">Guru Pengampu</th>
+                  <th class="py-3 px-4 w-28 text-center">Jml Siswa</th>
+                  <th class="py-3 px-4 w-48 text-center">Aksi</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                ${filteredMapil.length === 0 ? `
+                  <tr>
+                    <td colspan="7" class="text-center py-10 text-slate-400">
+                      <div class="flex flex-col items-center justify-center gap-2">
+                        <i class="fa-solid fa-layer-group text-3xl text-slate-300"></i>
+                        <span>Belum ada Kelas Mapil terdaftar. Klik tombol <strong>"Tambah Kelas Mapil Baru"</strong> untuk menambahkan rombel.</span>
+                      </div>
+                    </td>
+                  </tr>
+                ` : filteredMapil.map((m, idx) => {
+                  const studentCount = Array.isArray(m.student_ids) ? m.student_ids.length : 0;
+                  return `
+                    <tr class="hover:bg-slate-50/80 transition">
+                      <td class="py-3 px-4 text-center font-bold text-slate-400">${idx + 1}</td>
+                      <td class="py-3 px-4 font-bold text-slate-800">
+                        <div class="flex items-center gap-2">
+                          <i class="fa-solid fa-circle-dot text-teal-600 text-[10px]"></i>
+                          <span>${m.nama_kelas_mapil}</span>
+                        </div>
+                        ${m.keterangan ? `<p class="text-[10px] text-slate-400 font-normal pl-4">${m.keterangan}</p>` : ''}
+                      </td>
+                      <td class="py-3 px-4 text-center">
+                        <span class="px-2.5 py-1 rounded-full text-[10px] font-black ${m.tingkat === 'XI' ? 'bg-amber-100 text-amber-900 border border-amber-200' : 'bg-purple-100 text-purple-900 border border-purple-200'} uppercase">
+                          Kelas ${m.tingkat}
+                        </span>
+                      </td>
+                      <td class="py-3 px-4 font-semibold text-slate-700">
+                        <div class="flex items-center gap-1.5">
+                          <i class="fa-solid fa-book-open text-teal-600 text-xs"></i>
+                          <span>${m.mata_pelajaran}</span>
+                        </div>
+                      </td>
+                      <td class="py-3 px-4">
+                        <div class="flex items-center gap-1.5">
+                          <i class="fa-solid fa-chalkboard-user text-indigo-600 text-xs"></i>
+                          <span class="font-bold text-indigo-950">${m.guru_nama || '-'}</span>
+                        </div>
+                      </td>
+                      <td class="py-3 px-4 text-center">
+                        <span class="px-2.5 py-1 rounded-full text-xs font-black ${studentCount > 0 ? 'bg-emerald-100 text-emerald-900 border border-emerald-200' : 'bg-slate-100 text-slate-500'}">
+                          ${studentCount} Siswa
+                        </span>
+                      </td>
+                      <td class="py-3 px-4 text-center">
+                        <div class="flex items-center justify-center gap-1.5">
+                          <button onclick="window.AdminModule.openManageMapilStudentsModal('${m.mapil_id}')" class="px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 font-bold text-xs inline-flex items-center gap-1 transition" title="Kelola Siswa Rombel Ini">
+                            <i class="fa-solid fa-users-gear"></i> Kelola Siswa
+                          </button>
+                          <button onclick="window.AdminModule.openEditMapilModal('${m.mapil_id}')" class="px-2 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 font-bold text-xs inline-flex items-center gap-1 transition" title="Edit Kelas Mapil">
+                            <i class="fa-regular fa-pen-to-square"></i>
+                          </button>
+                          <button onclick="window.AdminModule.deleteKelasMapil('${m.mapil_id}', '${(m.nama_kelas_mapil || '').replace(/'/g, "\\'")}', event)" class="px-2 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs inline-flex items-center gap-1 transition" title="Hapus Kelas Mapil">
+                            <i class="fa-regular fa-trash-can"></i>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  setMapilFilter(type, value) {
+    if (type === 'tingkat') this.mapilTingkatFilter = value;
+    else if (type === 'guru') this.mapilGuruFilter = value;
+    else if (type === 'search') this.mapilSearchQuery = value;
+    const content = document.getElementById('admin-tab-content');
+    if (content) content.innerHTML = this._renderKelasMapilTab();
+  }
+
+  openAddMapilModal() {
+    this.editingMapilId = null;
+    this._showMapilFormModal('Tambah Kelas Mapel Pilihan (XI & XII)', null);
+  }
+
+  openEditMapilModal(mapilId) {
+    const mapil = window.EduDB.getKelasMapilById(mapilId);
+    if (!mapil) {
+      if (window.App) window.App.showToast('Kelas Mapil tidak ditemukan!', 'error');
+      return;
+    }
+    this.editingMapilId = mapilId;
+    this._showMapilFormModal('Edit Kelas Mapel Pilihan', mapil);
+  }
+
+  _showMapilFormModal(title, mapilData = null) {
+    let modal = document.getElementById('admin-mapil-modal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'admin-mapil-modal';
+      modal.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto';
+      document.body.appendChild(modal);
+    }
+
+    const teachers = (window.EduDB && window.EduDB.getTeachers) ? window.EduDB.getTeachers() : [];
+    const subjects = (window.EduDB && window.EduDB.getSubjects) ? window.EduDB.getSubjects() : [];
+
+    modal.innerHTML = `
+      <div class="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-2xl border border-slate-200 relative my-8">
+        <div class="flex items-center justify-between pb-3 border-b border-slate-200 mb-4">
+          <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
+            <i class="fa-solid fa-layer-group text-teal-700"></i> ${title}
+          </h3>
+          <button type="button" onclick="window.AdminModule.closeMapilModal()" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition">
+            <i class="fa-solid fa-xmark text-sm"></i>
+          </button>
+        </div>
+
+        <form onsubmit="window.AdminModule.saveMapilModal(event)" class="space-y-4 text-xs">
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">Nama Rombel Kelas Mapil <span class="text-rose-500">*</span>:</label>
+            <input type="text" id="mapil-nama-input" required value="${mapilData ? mapilData.nama_kelas_mapil : ''}" placeholder="Contoh: Mapil Fisika Terapan XI-A" class="w-full p-2.5 border border-slate-300 rounded-xl font-semibold">
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block font-bold text-slate-700 mb-1">Tingkat Fase F <span class="text-rose-500">*</span>:</label>
+              <select id="mapil-tingkat-input" required class="w-full p-2.5 border border-slate-300 rounded-xl font-bold bg-white">
+                <option value="XI" ${mapilData && mapilData.tingkat === 'XI' ? 'selected' : ''}>Kelas XI (Fase F)</option>
+                <option value="XII" ${mapilData && mapilData.tingkat === 'XII' ? 'selected' : ''}>Kelas XII (Fase F)</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="block font-bold text-slate-700 mb-1">Guru Pengampu <span class="text-rose-500">*</span>:</label>
+              <select id="mapil-guru-input" required class="w-full p-2.5 border border-slate-300 rounded-xl font-semibold bg-white">
+                <option value="" disabled ${!mapilData ? 'selected' : ''}>-- Pilih Guru --</option>
+                ${teachers.map(t => `<option value="${t.user_id}" data-nama="${t.nama_lengkap}" ${mapilData && (mapilData.guru_id === t.user_id || mapilData.guru_nama === t.nama_lengkap) ? 'selected' : ''}>${t.nama_lengkap}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">Mata Pelajaran Pilihan <span class="text-rose-500">*</span>:</label>
+            <input list="mapil-subject-suggestions" id="mapil-subject-input" required value="${mapilData ? mapilData.mata_pelajaran : ''}" placeholder="Pilih atau ketik nama mapel..." class="w-full p-2.5 border border-slate-300 rounded-xl font-semibold">
+            <datalist id="mapil-subject-suggestions">
+              ${subjects.map(s => `<option value="${s.nama_mapel}"></option>`).join('')}
+            </datalist>
+          </div>
+
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">Keterangan / Rombel Info (Opsional):</label>
+            <input type="text" id="mapil-ket-input" value="${mapilData ? (mapilData.keterangan || '') : ''}" placeholder="Contoh: Rombel gabungan minat Fisika & Energi" class="w-full p-2.5 border border-slate-300 rounded-xl">
+          </div>
+
+          <div class="pt-3 flex justify-end gap-2 border-t border-slate-100">
+            <button type="button" onclick="window.AdminModule.closeMapilModal()" class="px-4 py-2 border border-slate-300 rounded-xl text-slate-600 font-semibold hover:bg-slate-50 transition">Batal</button>
+            <button id="modal-mapil-submit-btn" type="submit" class="px-5 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl font-bold transition flex items-center gap-2">
+              <i class="fa-solid fa-check"></i> <span>${mapilData ? 'Simpan Perubahan' : 'Buat Kelas Mapil'}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    `;
+
+    modal.classList.remove('hidden');
+  }
+
+  closeMapilModal() {
+    const modal = document.getElementById('admin-mapil-modal');
+    if (modal) modal.classList.add('hidden');
+    this.editingMapilId = null;
+  }
+
+  saveMapilModal(e) {
+    if (e) e.preventDefault();
+    const btn = document.getElementById('modal-mapil-submit-btn');
+    const nama = (document.getElementById('mapil-nama-input')?.value || '').trim();
+    const tingkat = (document.getElementById('mapil-tingkat-input')?.value || 'XI').trim();
+    const guruSelect = document.getElementById('mapil-guru-input');
+    const guruId = guruSelect?.value || '';
+    const guruNama = guruSelect?.options[guruSelect.selectedIndex]?.getAttribute('data-nama') || '';
+    const mapel = (document.getElementById('mapil-subject-input')?.value || '').trim();
+    const keterangan = (document.getElementById('mapil-ket-input')?.value || '').trim();
+
+    if (!nama || !tingkat || !guruId || !mapel) {
+      if (window.App) window.App.showToast('Harap lengkapi semua kolom wajib!', 'warning');
+      return;
+    }
+
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> Menyimpan...';
+    }
+
+    try {
+      const operator = window.App?.currentUser;
+      if (this.editingMapilId) {
+        window.EduDB.updateKelasMapil(this.editingMapilId, {
+          nama_kelas_mapil: nama,
+          tingkat: tingkat,
+          mata_pelajaran: mapel,
+          guru_id: guruId,
+          guru_nama: guruNama,
+          keterangan: keterangan
+        }, operator);
+        if (window.App) window.App.showToast(`Kelas Mapil "${nama}" berhasil diperbarui!`, 'success');
+      } else {
+        window.EduDB.addKelasMapil({
+          nama_kelas_mapil: nama,
+          tingkat: tingkat,
+          mata_pelajaran: mapel,
+          guru_id: guruId,
+          guru_nama: guruNama,
+          keterangan: keterangan
+        }, operator);
+        if (window.App) window.App.showToast(`Kelas Mapil "${nama}" berhasil dibuat!`, 'success');
+      }
+
+      this.closeMapilModal();
+      this.switchTab('kelas-mapil');
+    } catch (err) {
+      if (window.App) window.App.showToast(err.message || 'Gagal menyimpan Kelas Mapil', 'error');
+      else alert(err.message || 'Gagal menyimpan Kelas Mapil');
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-check"></i> <span>Simpan</span>';
+      }
+    }
+  }
+
+  deleteKelasMapil(mapilId, nama, event = null) {
+    if (!confirm(`Apakah Anda yakin ingin menghapus Kelas Mapil "${nama}"? Semua penugasan siswa di rombel ini akan dibatalkan.`)) {
+      return;
+    }
+
+    try {
+      const btn = event ? (event.currentTarget || event.target) : null;
+      const row = btn ? btn.closest('tr') : null;
+      if (row) {
+        row.style.transition = 'all 0.15s ease-out';
+        row.style.opacity = '0';
+        setTimeout(() => row.remove(), 150);
+      }
+    } catch (e) {}
+
+    try {
+      const operator = window.App?.currentUser;
+      window.EduDB.deleteKelasMapil(mapilId, operator);
+      if (window.App) window.App.showToast(`Kelas Mapil "${nama}" berhasil dihapus!`, 'success');
+      this.switchTab('kelas-mapil');
+    } catch (err) {
+      if (window.App) window.App.showToast(err.message || 'Gagal menghapus Kelas Mapil', 'error');
+    }
+  }
+
+  openManageMapilStudentsModal(mapilId) {
+    this.activeManageMapilId = mapilId;
+    this.selectedMapilStudentAddIds = new Set();
+    this._renderManageMapilStudentsModal();
+  }
+
+  closeManageMapilStudentsModal() {
+    const modal = document.getElementById('admin-mapil-manage-students-modal');
+    if (modal) modal.classList.add('hidden');
+    this.activeManageMapilId = null;
+    this.selectedMapilStudentAddIds.clear();
+  }
+
+  _renderManageMapilStudentsModal() {
+    const mapil = window.EduDB.getKelasMapilById(this.activeManageMapilId);
+    if (!mapil) return;
+
+    let modal = document.getElementById('admin-mapil-manage-students-modal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'admin-mapil-manage-students-modal';
+      modal.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto';
+      document.body.appendChild(modal);
+    }
+
+    const enrolledStudents = window.EduDB.getStudentsInKelasMapil(mapil.mapil_id);
+    const availableStudents = window.EduDB.getAvailableStudentsForMapil(mapil.mapil_id);
+
+    modal.innerHTML = `
+      <div class="bg-white rounded-3xl max-w-3xl w-full p-6 sm:p-8 shadow-2xl border border-slate-200 relative my-8 max-h-[90vh] flex flex-col">
+        <div class="flex items-center justify-between pb-3 border-b border-slate-200 mb-4 shrink-0">
+          <div>
+            <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
+              <i class="fa-solid fa-users-gear text-teal-700"></i> Kelola Siswa: ${mapil.nama_kelas_mapil}
+            </h3>
+            <p class="text-xs text-slate-500">Tingkat ${mapil.tingkat} Fase F &bull; Pengampu: ${mapil.guru_nama} &bull; ${enrolledStudents.length} Siswa Terdaftar</p>
+          </div>
+          <button type="button" onclick="window.AdminModule.closeManageMapilStudentsModal()" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition">
+            <i class="fa-solid fa-xmark text-sm"></i>
+          </button>
+        </div>
+
+        <div class="overflow-y-auto flex-1 space-y-5 pr-1">
+          <!-- Section 1: Daftar Siswa yang Sudah Masuk -->
+          <div class="bg-slate-50 p-4 rounded-2xl border border-slate-200">
+            <div class="flex items-center justify-between mb-3">
+              <h4 class="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                <i class="fa-solid fa-user-check text-emerald-600"></i> Siswa Terdaftar (${enrolledStudents.length})
+              </h4>
+            </div>
+
+            <div class="max-h-56 overflow-y-auto rounded-xl border border-slate-200 bg-white">
+              <table class="w-full text-left text-xs">
+                <thead class="bg-slate-100 text-slate-600 font-bold border-b border-slate-200 sticky top-0">
+                  <tr>
+                    <th class="py-2 px-3 w-10 text-center">No</th>
+                    <th class="py-2 px-3">NIS</th>
+                    <th class="py-2 px-3">Nama Lengkap</th>
+                    <th class="py-2 px-3">Kelas Reguler</th>
+                    <th class="py-2 px-3 w-20 text-center">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  ${enrolledStudents.length === 0 ? `
+                    <tr>
+                      <td colspan="5" class="text-center py-6 text-slate-400">Belum ada siswa di kelas pilihan ini. Masukkan siswa dari daftar di bawah.</td>
+                    </tr>
+                  ` : enrolledStudents.map((s, idx) => `
+                    <tr class="hover:bg-slate-50 transition">
+                      <td class="py-2 px-3 text-center text-slate-400 font-bold">${idx + 1}</td>
+                      <td class="py-2 px-3 font-mono font-bold text-slate-600">${s.nis || s.username}</td>
+                      <td class="py-2 px-3 font-bold text-slate-800">${s.nama_lengkap}</td>
+                      <td class="py-2 px-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-800 border border-blue-200">${s.kelas || '-'}</span></td>
+                      <td class="py-2 px-3 text-center">
+                        <button onclick="window.AdminModule.removeStudentFromMapilAdmin('${mapil.mapil_id}', '${s.user_id}', '${(s.nama_lengkap||'').replace(/'/g, "\\'")}')" class="px-2 py-1 rounded bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 font-bold text-[11px] transition">
+                          Keluarkan
+                        </button>
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Section 2: Masukkan Siswa Baru yang Tersedia -->
+          <div class="bg-teal-50/50 p-4 rounded-2xl border border-teal-200">
+            <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 mb-3">
+              <h4 class="text-xs font-bold text-teal-900 uppercase tracking-wider flex items-center gap-1.5">
+                <i class="fa-solid fa-user-plus text-teal-700"></i> Tambah Siswa Tingkat ${mapil.tingkat} Tersedia (${availableStudents.length})
+              </h4>
+              <button onclick="window.AdminModule.toggleSelectAllAvailableMapilStudents()" class="text-xs text-teal-700 hover:text-teal-900 font-bold underline">
+                Pilih Semua Tersedia
+              </button>
+            </div>
+
+            <div class="max-h-56 overflow-y-auto rounded-xl border border-slate-200 bg-white">
+              <table class="w-full text-left text-xs">
+                <thead class="bg-slate-100 text-slate-600 font-bold border-b border-slate-200 sticky top-0">
+                  <tr>
+                    <th class="py-2 px-3 w-10 text-center">Pilih</th>
+                    <th class="py-2 px-3">NIS</th>
+                    <th class="py-2 px-3">Nama Lengkap</th>
+                    <th class="py-2 px-3">Kelas Reguler</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  ${availableStudents.length === 0 ? `
+                    <tr>
+                      <td colspan="4" class="text-center py-6 text-slate-400">Semua siswa Tingkat ${mapil.tingkat} sudah dimasukkan atau belum ada siswa terdaftar.</td>
+                    </tr>
+                  ` : availableStudents.map(s => `
+                    <tr class="hover:bg-teal-50/50 transition">
+                      <td class="py-2 px-3 text-center">
+                        <input type="checkbox" value="${s.user_id}" onchange="window.AdminModule.toggleSelectMapilStudent('${s.user_id}', this.checked)" class="rounded text-teal-600 focus:ring-teal-500 w-4 h-4 cursor-pointer" ${this.selectedMapilStudentAddIds.has(s.user_id) ? 'checked' : ''}>
+                      </td>
+                      <td class="py-2 px-3 font-mono font-bold text-slate-600">${s.nis || s.username}</td>
+                      <td class="py-2 px-3 font-bold text-slate-800">${s.nama_lengkap}</td>
+                      <td class="py-2 px-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">${s.kelas || '-'}</span></td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+
+            ${availableStudents.length > 0 ? `
+              <div class="mt-3 flex justify-end">
+                <button onclick="window.AdminModule.confirmAddStudentsToMapilAdmin('${mapil.mapil_id}')" class="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 shadow transition">
+                  <i class="fa-solid fa-plus"></i> Masukkan Siswa Terpilih ke Mapil
+                </button>
+              </div>
+            ` : ''}
+          </div>
+        </div>
+
+        <div class="pt-4 border-t border-slate-200 mt-4 flex justify-end shrink-0">
+          <button type="button" onclick="window.AdminModule.closeManageMapilStudentsModal()" class="px-5 py-2.5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl font-bold text-xs transition">
+            Tutup
+          </button>
+        </div>
+      </div>
+    `;
+
+    modal.classList.remove('hidden');
+  }
+
+  toggleSelectMapilStudent(userId, isChecked) {
+    if (isChecked) this.selectedMapilStudentAddIds.add(userId);
+    else this.selectedMapilStudentAddIds.delete(userId);
+  }
+
+  toggleSelectAllAvailableMapilStudents() {
+    const mapil = window.EduDB.getKelasMapilById(this.activeManageMapilId);
+    if (!mapil) return;
+    const available = window.EduDB.getAvailableStudentsForMapil(mapil.mapil_id);
+    const allSelected = available.every(s => this.selectedMapilStudentAddIds.has(s.user_id));
+    if (allSelected) {
+      this.selectedMapilStudentAddIds.clear();
+    } else {
+      available.forEach(s => this.selectedMapilStudentAddIds.add(s.user_id));
+    }
+    this._renderManageMapilStudentsModal();
+  }
+
+  confirmAddStudentsToMapilAdmin(mapilId) {
+    if (this.selectedMapilStudentAddIds.size === 0) {
+      if (window.App) window.App.showToast('Pilih setidaknya 1 siswa untuk ditambahkan!', 'warning');
+      return;
+    }
+    const studentIds = Array.from(this.selectedMapilStudentAddIds);
+    try {
+      const operator = window.App?.currentUser;
+      window.EduDB.addStudentsToKelasMapil(mapilId, studentIds, operator);
+      if (window.App) window.App.showToast(`Berhasil menambahkan ${studentIds.length} siswa ke Kelas Mapil!`, 'success');
+      this.selectedMapilStudentAddIds.clear();
+      this._renderManageMapilStudentsModal();
+      const content = document.getElementById('admin-tab-content');
+      if (content && this.currentTab === 'kelas-mapil') content.innerHTML = this._renderKelasMapilTab();
+    } catch (err) {
+      if (window.App) window.App.showToast(err.message || 'Gagal menambahkan siswa', 'error');
+    }
+  }
+
+  removeStudentFromMapilAdmin(mapilId, studentId, studentName) {
+    if (!confirm(`Keluarkan siswa "${studentName}" dari Kelas Mapil ini?`)) return;
+    try {
+      const operator = window.App?.currentUser;
+      window.EduDB.removeStudentFromKelasMapil(mapilId, studentId, operator);
+      if (window.App) window.App.showToast(`Siswa "${studentName}" berhasil dikeluarkan dari Kelas Mapil!`, 'success');
+      this._renderManageMapilStudentsModal();
+      const content = document.getElementById('admin-tab-content');
+      if (content && this.currentTab === 'kelas-mapil') content.innerHTML = this._renderKelasMapilTab();
+    } catch (err) {
+      if (window.App) window.App.showToast(err.message || 'Gagal mengeluarkan siswa', 'error');
     }
   }
 
@@ -2015,12 +2594,36 @@ class AdminController {
 
   openAddUserModal() {
     const modal = document.getElementById('admin-user-modal');
-    if (modal) modal.classList.remove('hidden');
+    if (modal) {
+      modal.classList.remove('hidden');
+      // Reset form fields
+      const uRole = document.getElementById('modal-user-role');
+      if (uRole) uRole.value = 'guru';
+      const uName = document.getElementById('modal-user-username');
+      if (uName) uName.value = '';
+      const uFull = document.getElementById('modal-user-nama');
+      if (uFull) uFull.value = '';
+      const uPass = document.getElementById('modal-user-password');
+      if (uPass) uPass.value = '';
+      const uKls = document.getElementById('modal-user-kelas');
+      if (uKls) uKls.value = '';
+
+      const submitBtn = document.getElementById('modal-user-submit-btn');
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = '<i class="fa-solid fa-check"></i> <span>Simpan Pengguna</span>';
+      }
+    }
   }
 
   closeAddUserModal() {
     const modal = document.getElementById('admin-user-modal');
     if (modal) modal.classList.add('hidden');
+    const submitBtn = document.getElementById('modal-user-submit-btn');
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = '<i class="fa-solid fa-check"></i> <span>Simpan Pengguna</span>';
+    }
   }
 
   saveNewUser(e) {
@@ -2028,6 +2631,7 @@ class AdminController {
       e.preventDefault();
       if (e.stopPropagation) e.stopPropagation();
     }
+    const submitBtn = document.getElementById('modal-user-submit-btn');
     const role = document.getElementById('modal-user-role')?.value || 'guru';
     const username = (document.getElementById('modal-user-username')?.value || '').trim();
     const nama_lengkap = (document.getElementById('modal-user-nama')?.value || '').trim();
@@ -2035,33 +2639,54 @@ class AdminController {
     const kelas = (document.getElementById('modal-user-kelas')?.value || '').trim();
 
     if (!username || !nama_lengkap || !password) {
-      alert('Harap lengkapi semua kolom wajib!');
+      if (window.App && window.App.showToast) {
+        window.App.showToast('Harap lengkapi semua kolom wajib (Nama, Username/NIS, Sandi)!', 'warning');
+      } else {
+        alert('Harap lengkapi semua kolom wajib!');
+      }
       return;
     }
 
-    let mata_pelajaran_list = undefined;
-    let mapel = undefined;
-    if (role === 'guru') {
-      const parts = kelas ? kelas.split(',').map(s => s.trim()).filter(Boolean) : ['Fisika Terapan & Energi Mandiri'];
-      mata_pelajaran_list = parts;
-      mapel = parts[0];
+    // Feedback visual seketika & pencegahan klik berkali-kali (anti double-click)
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> <span>Menyimpan...</span>';
     }
 
-    window.EduDB.addUser({
-      username,
-      password_hash: password,
-      nama_lengkap,
-      role,
-      kelas: role === 'siswa' ? (kelas || '-') : '-',
-      mapel: mapel,
-      mata_pelajaran_list: mata_pelajaran_list,
-      nis: role === 'siswa' ? username : undefined,
-      status_aktif: true
-    });
+    try {
+      let mata_pelajaran_list = undefined;
+      let mapel = undefined;
+      if (role === 'guru') {
+        const parts = kelas ? kelas.split(',').map(s => s.trim()).filter(Boolean) : ['Fisika Terapan & Energi Mandiri'];
+        mata_pelajaran_list = parts;
+        mapel = parts[0];
+      }
 
-    this.closeAddUserModal();
-    if (window.App) window.App.showToast(`Pengguna ${nama_lengkap} (${role}) berhasil ditambahkan!`, 'success');
-    this.switchTab(this.currentTab || 'users');
+      window.EduDB.addUser({
+        username,
+        password_hash: password,
+        nama_lengkap,
+        role,
+        kelas: role === 'siswa' ? (kelas || '-') : '-',
+        mapel: mapel,
+        mata_pelajaran_list: mata_pelajaran_list,
+        nis: role === 'siswa' ? username : undefined,
+        status_aktif: true
+      });
+
+      this.closeAddUserModal();
+      if (window.App) window.App.showToast(`Pengguna "${nama_lengkap}" (${role}) berhasil ditambahkan!`, 'success');
+      this.switchTab(this.currentTab || 'users');
+    } catch (err) {
+      console.error('Error saving user:', err);
+      if (window.App) window.App.showToast(err.message || 'Gagal menyimpan pengguna', 'error');
+      else alert(err.message || 'Gagal menyimpan pengguna');
+
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = '<i class="fa-solid fa-check"></i> <span>Simpan Pengguna</span>';
+      }
+    }
   }
 
   // ==================== PEMETAAN MULTI-MAPEL & MULTI-KELAS GURU (v14.0) ====================

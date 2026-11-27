@@ -5,7 +5,7 @@
  * Pengembang: Syarif Hidayatullah, S.Pd.
  */
 
-const CACHE_NAME = 'eduexam-pwa-v19.0';
+const CACHE_NAME = 'eduexam-pwa-v20.0';
 
 // Daftar aset inti yang di-precached saat instalasi Service Worker
 const PRECACHE_ASSETS = [

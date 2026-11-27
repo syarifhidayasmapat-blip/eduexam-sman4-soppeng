@@ -84,7 +84,10 @@ const INITIAL_DATABASE = {
   ],
 
   // tb_security_logs
-  security_logs: []
+  security_logs: [],
+
+  // tb_kelas_mapil: Clean Slate (Rombel Mata Pelajaran Pilihan Fase F Kelas XI & XII)
+  kelas_mapil: []
 };
 
 // Database Management Class
@@ -121,6 +124,7 @@ class EduExamDB {
         if (!this.data.questions || !Array.isArray(this.data.questions)) this.data.questions = [];
         if (!this.data.student_results || !Array.isArray(this.data.student_results)) this.data.student_results = [];
         if (!this.data.users || !Array.isArray(this.data.users)) this.data.users = [];
+        if (!this.data.kelas_mapil || !Array.isArray(this.data.kelas_mapil)) this.data.kelas_mapil = [];
 
         // HAPUS SEPENUHNYA role super_admin (Blueprint v17.0 - Simplifikasi 4 Peran)
         this.data.users = this.data.users.filter(u => u.role !== 'super_admin');
@@ -545,6 +549,20 @@ class EduExamDB {
                   });
                 }
               }
+            }
+
+            // Sync Kelas Mapil dari Cloud Admin assigned_mapil_json
+            if (ru.role === 'admin' && Array.isArray(ru.assigned_mapil_json)) {
+              if (!this.data.kelas_mapil) this.data.kelas_mapil = [];
+              ru.assigned_mapil_json.forEach(rm => {
+                if (!rm || !rm.mapil_id) return;
+                const exists = this.data.kelas_mapil.find(m => m.mapil_id === rm.mapil_id);
+                if (exists) {
+                  Object.assign(exists, rm);
+                } else {
+                  this.data.kelas_mapil.push(rm);
+                }
+              });
             }
           });
 
@@ -1400,6 +1418,21 @@ class EduExamDB {
 
   addUser(userData) {
     this.markMutation();
+    const cleanUsername = (userData.username || '').trim().toLowerCase();
+    const cleanNis = (userData.nis || '').trim().toLowerCase();
+
+    // Pencegahan akun ganda (Duplicate Check)
+    if (cleanUsername) {
+      const existing = (this.data.users || []).find(u => {
+        const uName = (u.username || '').trim().toLowerCase();
+        const uNis = (u.nis || '').trim().toLowerCase();
+        return (uName && uName === cleanUsername) || (cleanNis && (uNis === cleanNis || uName === cleanNis));
+      });
+      if (existing) {
+        throw new Error(`Username atau NIS "${userData.username || userData.nis}" sudah digunakan oleh "${existing.nama_lengkap}"!`);
+      }
+    }
+
     const role = userData.role || 'siswa';
     let qrToken = userData.qr_auth_token;
     if (role === 'siswa' && !qrToken) {
@@ -1909,6 +1942,214 @@ class EduExamDB {
 
     this.save();
     return { importedCount, newClassesCount, errors };
+  }
+
+  getTeachers() {
+    return (this.data.users || []).filter(u => u.role === 'guru');
+  }
+
+  // ==================== KELAS MAPEL PILIHAN (MAPIL XI & XII) ====================
+  getKelasMapil(filterTingkat = 'ALL', filterGuruId = 'ALL') {
+    if (!this.data.kelas_mapil || !Array.isArray(this.data.kelas_mapil)) {
+      this.data.kelas_mapil = [];
+      this.save();
+    }
+    let list = this.data.kelas_mapil;
+    if (filterTingkat && filterTingkat !== 'ALL' && filterTingkat !== 'all') {
+      const fT = String(filterTingkat).toUpperCase().trim();
+      list = list.filter(m => (m.tingkat || '').toUpperCase().trim() === fT);
+    }
+    if (filterGuruId && filterGuruId !== 'ALL' && filterGuruId !== 'all') {
+      const fG = String(filterGuruId).trim();
+      list = list.filter(m => m.guru_id === fG || m.guru_nama === fG);
+    }
+    return list;
+  }
+
+  getKelasMapilById(mapilId) {
+    if (!mapilId) return null;
+    return (this.data.kelas_mapil || []).find(m => m.mapil_id === mapilId);
+  }
+
+  addKelasMapil(data, operator = null) {
+    this.markMutation();
+    const namaMapil = (data.nama_kelas_mapil || '').trim();
+    if (!namaMapil) throw new Error('Nama Kelas Mapil wajib diisi!');
+    const tingkat = (data.tingkat || 'XI').toUpperCase().trim();
+    if (tingkat !== 'XI' && tingkat !== 'XII') {
+      throw new Error('Tingkat Kelas Mapil harus XI atau XII!');
+    }
+    const mapel = (data.mata_pelajaran || '').trim();
+    if (!mapel) throw new Error('Mata pelajaran pilihan wajib diisi!');
+    const guruId = (data.guru_id || '').trim();
+    const guruNama = (data.guru_nama || '').trim();
+
+    if (!this.data.kelas_mapil) this.data.kelas_mapil = [];
+
+    // Cek duplikasi nama kelas mapil
+    const exists = this.data.kelas_mapil.find(m => m.nama_kelas_mapil.toLowerCase().trim() === namaMapil.toLowerCase());
+    if (exists) {
+      throw new Error(`Kelas Mapil "${namaMapil}" sudah terdaftar!`);
+    }
+
+    const newMapil = {
+      mapil_id: 'mapil-' + this.generateUUID(),
+      nama_kelas_mapil: namaMapil,
+      tingkat: tingkat,
+      mata_pelajaran: mapel,
+      guru_id: guruId,
+      guru_nama: guruNama,
+      keterangan: (data.keterangan || '').trim(),
+      student_ids: Array.isArray(data.student_ids) ? data.student_ids : [],
+      created_at: new Date().toISOString()
+    };
+
+    this.data.kelas_mapil.push(newMapil);
+    this.save();
+
+    if (operator && this.logAudit) {
+      this.logAudit('CREATE_KELAS_MAPIL', `Menambahkan Kelas Mapil: ${namaMapil} (${tingkat}) - Guru: ${guruNama}`, operator);
+    }
+
+    this.syncKelasMapilToCloud();
+    return newMapil;
+  }
+
+  updateKelasMapil(mapilId, updateData, operator = null) {
+    this.markMutation();
+    const list = this.getKelasMapil();
+    const idx = list.findIndex(m => m.mapil_id === mapilId);
+    if (idx === -1) throw new Error('Kelas Mapil tidak ditemukan!');
+
+    list[idx] = {
+      ...list[idx],
+      ...updateData
+    };
+    if (updateData.tingkat) {
+      list[idx].tingkat = String(updateData.tingkat).toUpperCase().trim();
+    }
+    this.save();
+
+    if (operator && this.logAudit) {
+      this.logAudit('UPDATE_KELAS_MAPIL', `Memperbarui Kelas Mapil: ${list[idx].nama_kelas_mapil}`, operator);
+    }
+
+    this.syncKelasMapilToCloud();
+    return list[idx];
+  }
+
+  deleteKelasMapil(mapilId, operator = null) {
+    this.markMutation();
+    const list = this.getKelasMapil();
+    const target = list.find(m => m.mapil_id === mapilId);
+    if (!target) return false;
+
+    this.data.kelas_mapil = list.filter(m => m.mapil_id !== mapilId);
+    this.save();
+
+    if (operator && this.logAudit) {
+      this.logAudit('DELETE_KELAS_MAPIL', `Menghapus Kelas Mapil: ${target.nama_kelas_mapil}`, operator);
+    }
+
+    this.syncKelasMapilToCloud();
+    return true;
+  }
+
+  addStudentsToKelasMapil(mapilId, studentIds, operator = null) {
+    this.markMutation();
+    const target = this.getKelasMapilById(mapilId);
+    if (!target) throw new Error('Kelas Mapil tidak ditemukan!');
+    if (!Array.isArray(studentIds) || studentIds.length === 0) return target;
+
+    if (!Array.isArray(target.student_ids)) target.student_ids = [];
+    const set = new Set(target.student_ids);
+    let addedCount = 0;
+    studentIds.forEach(id => {
+      if (id && !set.has(id)) {
+        set.add(id);
+        addedCount++;
+      }
+    });
+
+    target.student_ids = Array.from(set);
+    this.save();
+
+    if (operator && this.logAudit && addedCount > 0) {
+      this.logAudit('ENROLL_STUDENTS_MAPIL', `Menambahkan ${addedCount} siswa ke Kelas Mapil ${target.nama_kelas_mapil}`, operator);
+    }
+
+    this.syncKelasMapilToCloud();
+    return target;
+  }
+
+  removeStudentFromKelasMapil(mapilId, studentId, operator = null) {
+    this.markMutation();
+    const target = this.getKelasMapilById(mapilId);
+    if (!target) throw new Error('Kelas Mapil tidak ditemukan!');
+    if (!Array.isArray(target.student_ids)) return target;
+
+    target.student_ids = target.student_ids.filter(id => id !== studentId);
+    this.save();
+
+    if (operator && this.logAudit) {
+      this.logAudit('REMOVE_STUDENT_MAPIL', `Mengeluarkan siswa dari Kelas Mapil ${target.nama_kelas_mapil}`, operator);
+    }
+
+    this.syncKelasMapilToCloud();
+    return target;
+  }
+
+  getStudentsInKelasMapil(mapilId) {
+    const target = this.getKelasMapilById(mapilId);
+    if (!target || !Array.isArray(target.student_ids) || target.student_ids.length === 0) return [];
+    const idSet = new Set(target.student_ids);
+    return (this.data.users || []).filter(u => u.role === 'siswa' && (idSet.has(u.user_id) || idSet.has(u.nis)));
+  }
+
+  getAvailableStudentsForMapil(mapilId, searchQuery = '', filterKelas = 'ALL') {
+    const target = this.getKelasMapilById(mapilId);
+    if (!target) return [];
+    const enrolledSet = new Set(target.student_ids || []);
+    const tingkatTarget = (target.tingkat || 'XI').toUpperCase().trim();
+
+    let students = (this.data.users || []).filter(u => {
+      if (u.role !== 'siswa') return false;
+      if (enrolledSet.has(u.user_id) || (u.nis && enrolledSet.has(u.nis))) return false;
+      const k = (u.kelas || '').toUpperCase().trim();
+      if (tingkatTarget === 'XI') {
+        return (k.includes('XI.') || k.includes('XI ') || k.includes('XI-') || k.startsWith('XI') || k.includes('11')) && !k.includes('XII');
+      } else if (tingkatTarget === 'XII') {
+        return (k.includes('XII.') || k.includes('XII ') || k.includes('XII-') || k.startsWith('XII') || k.includes('12'));
+      }
+      return true;
+    });
+
+    if (filterKelas && filterKelas !== 'ALL' && filterKelas !== 'all') {
+      const cLower = filterKelas.toLowerCase().trim();
+      students = students.filter(s => (s.kelas || '').toLowerCase().trim() === cLower);
+    }
+
+    if (searchQuery && searchQuery.trim()) {
+      const q = searchQuery.toLowerCase().trim();
+      students = students.filter(s =>
+        (s.nama_lengkap || '').toLowerCase().includes(q) ||
+        (s.nis || '').toLowerCase().includes(q) ||
+        (s.kelas || '').toLowerCase().includes(q)
+      );
+    }
+
+    return students;
+  }
+
+  async syncKelasMapilToCloud() {
+    if (!this.supabase) return;
+    try {
+      const mapil = this.data.kelas_mapil || [];
+      await this.supabase
+        .from('tb_users')
+        .update({ assigned_mapil_json: mapil })
+        .eq('role', 'admin');
+    } catch (e) {}
   }
 
   // --- KONTROL PENJADWALAN UJIAN AKTIF ADMIN (BAB 4.1 BLUEPRINT) ---

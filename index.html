@@ -667,8 +667,10 @@
         </div>
 
         <div class="pt-3 flex justify-end gap-2">
-          <button type="button" onclick="window.AdminModule.closeAddUserModal()" class="px-4 py-2 border border-slate-300 rounded-xl text-slate-600 font-semibold">Batal</button>
-          <button type="submit" class="px-5 py-2 bg-blue-900 text-white rounded-xl font-bold">Simpan Pengguna</button>
+          <button type="button" onclick="window.AdminModule.closeAddUserModal()" class="px-4 py-2 border border-slate-300 rounded-xl text-slate-600 font-semibold hover:bg-slate-50 transition">Batal</button>
+          <button id="modal-user-submit-btn" type="submit" class="px-5 py-2 bg-blue-900 hover:bg-blue-950 active:bg-blue-900 text-white rounded-xl font-bold transition flex items-center gap-2">
+            <i class="fa-solid fa-check"></i> <span>Simpan Pengguna</span>
+          </button>
         </div>
       </form>
     </div>
